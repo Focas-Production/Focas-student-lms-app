@@ -62,13 +62,14 @@ const Card = ({ children, className = '' }) => (
   <div className={`bg-white rounded-2xl shadow-sm ${className}`}>{children}</div>
 )
 
-function Stat({ label, value, tone = 'gray', sub, bar }) {
+function Stat({ label, value, tone = 'gray', sub, hint, bar }) {
   return (
     <Card className="px-3.5 py-3 min-w-0">
       <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">{label}</p>
       <p className={`text-xl md:text-2xl font-bold mt-0.5 leading-tight ${TEXT[tone] || 'text-gray-900'}`}>{value}</p>
       {bar != null && <Bar percent={bar} tone={tone === 'gray' ? 'indigo' : tone} className="mt-2" />}
-      {sub && <p className="text-[11px] text-gray-400 mt-1.5 leading-snug">{sub}</p>}
+      {sub && <p className="text-xs text-gray-500 mt-1.5 leading-snug">{sub}</p>}
+      {hint && <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">{hint}</p>}
     </Card>
   )
 }
@@ -719,8 +720,8 @@ export default function ProgressPage() {
     return (
       <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-3">
         <div className="h-16 bg-white rounded-2xl shadow-sm animate-pulse" />
-        <div className="grid grid-cols-2 xl:grid-cols-5 gap-3">
-          {Array(5).fill(0).map((_, i) => <div key={i} className="h-24 bg-white rounded-2xl shadow-sm animate-pulse" />)}
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          {Array(6).fill(0).map((_, i) => <div key={i} className="h-24 bg-white rounded-2xl shadow-sm animate-pulse" />)}
         </div>
         <div className="h-64 bg-white rounded-2xl shadow-sm animate-pulse" />
       </div>
@@ -735,7 +736,8 @@ export default function ProgressPage() {
     )
   }
 
-  const { syllabus, classes, attendance, tests, lectures, forecast, thresholdPercent } = report
+  const { syllabus, classes, attendance, hallAttendance, tests, lectures, forecast, thresholdPercent } = report
+  const hall = hallAttendance || { sessions: 0, present: 0, attendedMs: 0, durationMs: 0, percent: 0 }
   const batch = report.attempt
   const pastBatch = batch && !batch.current
   const current = attempts.find(a => a.current)
@@ -769,12 +771,19 @@ export default function ProgressPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 xl:grid-cols-5 gap-2.5 md:gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-4">
         <Stat label="Overall progress" value={`${syllabus.percent}%`} tone={toneFor(syllabus.percent)} bar={syllabus.percent}
           sub={`${syllabus.completedChapters}/${syllabus.totalChapters} chapters · ${syllabus.completedItems}/${syllabus.totalItems} topics`} />
 
         <Stat label="Attendance" value={`${attendance.percent}%`} tone={toneFor(attendance.percent)} bar={attendance.percent}
-          sub={`${attendance.present} of ${attendance.sessions} classes cleared`} />
+          sub={<span className="text-gray-700"><b className="font-semibold text-gray-900">{attendance.present}</b> of <b className="font-semibold text-gray-900">{attendance.sessions}</b> classes cleared</span>}
+          hint={<span className="text-gray-600"><b className="font-semibold text-gray-900">{fmtMs(attendance.attendedMs)}</b> of <b className="font-semibold text-gray-900">{fmtMs(attendance.durationMs)}</b> attended{thresholdPercent != null && <> · bar is <b className="font-semibold text-gray-900">{thresholdPercent}%</b></>}</span>} />
+
+        {/* FOCAS Hall sessions (announcements, inductions, …) — not part of attendance */}
+        <Stat label="FOCAS Hall" value={hall.sessions ? `${hall.percent}%` : '—'}
+          tone={hall.sessions ? toneFor(hall.percent) : 'gray'} bar={hall.sessions ? hall.percent : null}
+          sub={hall.sessions ? <span className="text-gray-700"><b className="font-semibold text-gray-900">{hall.present}</b> of <b className="font-semibold text-gray-900">{hall.sessions}</b> sessions attended</span> : 'No Hall sessions yet'}
+          hint={hall.sessions ? <span className="text-gray-600"><b className="font-semibold text-gray-900">{fmtMs(hall.attendedMs)}</b> of <b className="font-semibold text-gray-900">{fmtMs(hall.durationMs)}</b> attended · not in attendance</span> : 'Not counted in attendance'} />
 
         <Stat label="Test average"
           value={tests.evaluated ? `${tests.averagePercent}%` : '—'}
