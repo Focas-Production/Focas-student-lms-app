@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { apiFetch } from '../../api'
 import { STATUS_TEXT } from '../../lib/studentDetails'
+import ChangeEmailPanel from '../../components/ChangeEmailPanel'
 
 function getInitials(user) {
   if (user.name) return user.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2)
@@ -20,6 +21,8 @@ export default function ProfilePage() {
   const [error,    setError]    = useState('')
   const [purchases, setPurchases] = useState([])
   const [details, setDetails] = useState(null)   // admission details (Foundation only)
+  const [emailEditing, setEmailEditing] = useState(false)
+  const [emailNotice,  setEmailNotice]  = useState('')
 
   useEffect(() => {
     apiFetch('/api/purchase/my-purchases')
@@ -42,6 +45,13 @@ export default function ProfilePage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  function handleEmailSaved(newEmail) {
+    const hadEmail = !!user?.email
+    setUser({ ...user, email: newEmail })
+    setEmailEditing(false)
+    setEmailNotice(hadEmail ? 'Email updated and verified.' : 'Email added and verified.')
   }
 
   function handleLogout() {
@@ -130,14 +140,32 @@ export default function ProfilePage() {
               icon: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2" />,
             },
           ].map(row => (
-            <div key={row.label} className="flex items-center gap-3 px-4 py-3">
-              <div className="w-8 h-8 bg-gray-50 rounded-lg flex items-center justify-center flex-shrink-0">
-                <svg className="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">{row.icon}</svg>
+            <div key={row.label}>
+              <div className="flex items-center gap-3 px-4 py-3">
+                <div className="w-8 h-8 bg-gray-50 rounded-lg flex items-center justify-center flex-shrink-0">
+                  <svg className="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">{row.icon}</svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-gray-400">{row.label}</p>
+                  <p className="text-sm font-medium text-gray-900 truncate">
+                    {row.value || (row.label === 'Email' ? <span className="text-gray-400 font-normal">Not added</span> : '—')}
+                  </p>
+                  {row.label === 'Email' && emailNotice && !emailEditing && (
+                    <p className="text-xs text-green-600 mt-0.5">{emailNotice}</p>
+                  )}
+                </div>
+                {row.label === 'Email' && !emailEditing && (
+                  <button onClick={() => { setEmailEditing(true); setEmailNotice('') }}
+                    className="text-sm font-semibold text-indigo-600 hover:text-indigo-700 flex-shrink-0">
+                    {user?.email ? 'Change' : '+ Add'}
+                  </button>
+                )}
               </div>
-              <div className="min-w-0">
-                <p className="text-xs text-gray-400">{row.label}</p>
-                <p className="text-sm font-medium text-gray-900 truncate">{row.value || '—'}</p>
-              </div>
+              {row.label === 'Email' && emailEditing && (
+                <ChangeEmailPanel currentEmail={user?.email}
+                  onDone={handleEmailSaved}
+                  onCancel={() => setEmailEditing(false)} />
+              )}
             </div>
           ))}
         </div>
