@@ -116,7 +116,7 @@ export default function MentorTestSeriesPage() {
 
       {evaluating && (
         <EvaluateModal sub={evaluating} onClose={() => setEvaluating(null)}
-          onDone={() => { setEvaluating(null); showToast('Evaluation submitted. Student notified.'); load() }} />
+          onDone={(msg) => { setEvaluating(null); showToast(msg || 'Evaluation submitted. Student notified.'); load() }} />
       )}
     </div>
   )
@@ -178,7 +178,12 @@ function SubmissionCard({ sub, tab, overdueDays = 7, onAssign, onEvaluate }) {
 }
 
 function EvaluateModal({ sub, onClose, onDone }) {
-  const readOnly = sub.status === 'completed'
+  const completed = sub.status === 'completed'
+  // Completed papers open read-only; "Fix video / sheets" unlocks just those two
+  // (marks + notes stay locked — the student was already told the score).
+  const [fixing, setFixing] = useState(false)
+  const [keepKeys, setKeepKeys] = useState(() => (sub.evaluatedFiles || []).map(f => f.key))
+  const readOnly = completed && !fixing
   const [marks, setMarks] = useState(sub.awardedMarks != null ? String(sub.awardedMarks) : '')
   const [notes, setNotes] = useState(sub.mentorNotes || '')
   const [reviewVideo, setReviewVideo] = useState(sub.reviewVideoUrl || '')
@@ -225,20 +230,47 @@ function EvaluateModal({ sub, onClose, onDone }) {
     setPaper(p => { if (p?.blobUrl) URL.revokeObjectURL(p.blobUrl); return null })
   }
 
+  // Upload picked files straight to R2; returns the file refs to save on the paper.
+  const uploadPicked = async () => {
+    if (!files.length) return []
+    const { uploads } = await apiFetch(`/api/mentor/test-series/${sub._id}/presign-eval`, {
+      method: 'POST',
+      body: JSON.stringify({ files: files.map(f => ({ name: f.name, contentType: f.type, size: f.size })) }),
+    })
+    await Promise.all(uploads.map((u, i) => putToR2(u.uploadUrl, files[i])))
+    return uploads.map(u => ({ key: u.key, name: u.name, size: u.size, contentType: u.contentType }))
+  }
+
+  const saveFix = async () => {
+    const link = reviewVideo.trim()
+    if (link && !normalizeUrl(link)) { setError('That video link doesn\'t look right — paste the full link'); return }
+    setBusy(true); setError('')
+    try {
+      const added = await uploadPicked()
+      await apiFetch(`/api/mentor/test-series/${sub._id}/update-review`, {
+        method: 'POST',
+        body: JSON.stringify({ reviewVideoUrl: normalizeUrl(link), keepKeys, files: added }),
+      })
+      onDone('Changes saved. The student now sees the new video / sheets.')
+    } catch (e) {
+      setError(e.message || 'Failed to save')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cancelFix = () => {
+    setFixing(false); setError(''); setFiles([])
+    setReviewVideo(sub.reviewVideoUrl || '')
+    setKeepKeys((sub.evaluatedFiles || []).map(f => f.key))
+  }
+
   const submit = async () => {
     const m = Number(marks)
     if (!Number.isFinite(m) || m < 0 || m > sub.totalMarks) { setError(`Marks must be 0–${sub.totalMarks}`); return }
     setBusy(true); setError('')
     try {
-      let evaluatedFiles = []
-      if (files.length) {
-        const { uploads } = await apiFetch(`/api/mentor/test-series/${sub._id}/presign-eval`, {
-          method: 'POST',
-          body: JSON.stringify({ files: files.map(f => ({ name: f.name, contentType: f.type, size: f.size })) }),
-        })
-        await Promise.all(uploads.map((u, i) => putToR2(u.uploadUrl, files[i])))
-        evaluatedFiles = uploads.map(u => ({ key: u.key, name: u.name, size: u.size, contentType: u.contentType }))
-      }
+      const evaluatedFiles = await uploadPicked()
       await apiFetch(`/api/mentor/test-series/${sub._id}/evaluate`, {
         method: 'POST',
         body: JSON.stringify({ awardedMarks: m, mentorNotes: notes, reviewVideoUrl: normalizeUrl(reviewVideo), files: evaluatedFiles }),
@@ -256,7 +288,7 @@ function EvaluateModal({ sub, onClose, onDone }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onClick={onClose}>
       <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b">
-          <h2 className="font-bold text-gray-900">{readOnly ? 'Evaluation' : 'Evaluate Paper'}</h2>
+          <h2 className="font-bold text-gray-900">{fixing ? 'Fix video / sheets' : readOnly ? 'Evaluation' : 'Evaluate Paper'}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-700">✕</button>
         </div>
 
@@ -296,7 +328,7 @@ function EvaluateModal({ sub, onClose, onDone }) {
           {/* Marks */}
           <div>
             <label className="block text-xs font-semibold text-gray-500 mb-1.5">Marks awarded (out of {sub.totalMarks})</label>
-            <input type="number" min="0" max={sub.totalMarks} value={marks} disabled={readOnly}
+            <input type="number" min="0" max={sub.totalMarks} value={marks} disabled={completed}
               onChange={e => setMarks(e.target.value)}
               className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-400 disabled:bg-gray-50" />
           </div>
@@ -304,7 +336,7 @@ function EvaluateModal({ sub, onClose, onDone }) {
           {/* Notes (optional) */}
           <div>
             <label className="block text-xs font-semibold text-gray-500 mb-1.5">Notes <span className="text-gray-400 font-normal">(optional)</span></label>
-            <textarea rows={3} value={notes} disabled={readOnly} onChange={e => setNotes(e.target.value)}
+            <textarea rows={3} value={notes} disabled={completed} onChange={e => setNotes(e.target.value)}
               placeholder="Feedback for the student…"
               className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-400 disabled:bg-gray-50 resize-none" />
           </div>
@@ -341,7 +373,28 @@ function EvaluateModal({ sub, onClose, onDone }) {
             )
           ) : (
             <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1.5">Upload corrected sheet(s) <span className="text-gray-400 font-normal">(optional)</span></label>
+              {fixing && (sub.evaluatedFiles || []).length > 0 && (
+                <>
+                  <p className="text-xs font-semibold text-gray-500 mb-1.5">Current corrected sheet(s)</p>
+                  <div className="space-y-1.5 mb-3">
+                    {sub.evaluatedFiles.map(f => {
+                      const kept = keepKeys.includes(f.key)
+                      return (
+                        <div key={f.key} className={`flex items-center gap-2 text-sm rounded-lg px-3 py-2 ${kept ? 'bg-indigo-50 text-indigo-700' : 'bg-red-50 text-red-400'}`}>
+                          <span className={`truncate flex-1 ${kept ? '' : 'line-through'}`}>{f.name}</span>
+                          {kept && <button onClick={() => openFile(f.key, true)} className="text-xs font-semibold hover:underline flex-shrink-0">View</button>}
+                          <button
+                            onClick={() => setKeepKeys(k => kept ? k.filter(x => x !== f.key) : [...k, f.key])}
+                            className={`text-xs font-semibold hover:underline flex-shrink-0 ${kept ? 'text-red-600' : 'text-gray-600'}`}>
+                            {kept ? 'Remove' : 'Undo'}
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+              <label className="block text-xs font-semibold text-gray-500 mb-1.5">{fixing ? 'Add new corrected sheet(s)' : 'Upload corrected sheet(s)'} <span className="text-gray-400 font-normal">(optional)</span></label>
               <input type="file" multiple onChange={e => setFiles([...e.target.files])}
                 className="w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold file:text-sm" />
               {files.length > 0 && (
@@ -355,7 +408,25 @@ function EvaluateModal({ sub, onClose, onDone }) {
           {error && <p className="text-xs text-red-500">{error}</p>}
         </div>
 
-        {!readOnly && (
+        {completed && !fixing && (
+          <div className="px-5 py-4 border-t flex gap-2">
+            <button onClick={() => { setFixing(true); setError('') }}
+              className="flex-1 py-2.5 rounded-xl border border-indigo-200 text-indigo-700 font-semibold text-sm hover:bg-indigo-50">
+              Fix video / sheets
+            </button>
+          </div>
+        )}
+        {fixing && (
+          <div className="px-5 py-4 border-t flex gap-2">
+            <button onClick={cancelFix} disabled={busy} className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-semibold text-sm hover:bg-gray-50 disabled:opacity-50">
+              Cancel
+            </button>
+            <button onClick={saveFix} disabled={busy} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 disabled:bg-gray-200 disabled:text-gray-400">
+              {busy ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        )}
+        {!completed && (
           <div className="px-5 py-4 border-t flex gap-2">
             <button onClick={onClose} disabled={busy} className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-semibold text-sm hover:bg-gray-50 disabled:opacity-50">
               Cancel
