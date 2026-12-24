@@ -340,10 +340,27 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
     }
   }, [attempt.contentId, paperLoading])
 
+  // Has the admin opened submitting before the timer ends? Asked again every
+  // minute and on returning to the tab, so the switch works in the middle of a
+  // test. A failed check keeps the last answer; the server decides at submit.
+  const [earlyAllowed, setEarlyAllowed] = useState(false)
+  const checkEarly = useCallback(() => {
+    apiFetch('/api/test-series/early-submit').then(d => setEarlyAllowed(d?.allowed === true)).catch(() => {})
+  }, [])
+
   const closePaper = () => setPaper(p => { if (p?.blobUrl) URL.revokeObjectURL(p.blobUrl); return null })
 
   const remainingMs = Math.max(0, endTs - now)
   const timeUp = remainingMs <= 0
+  const canSubmit = timeUp || earlyAllowed
+  useEffect(() => {
+    if (timeUp) return
+    const onVisible = () => { if (document.visibilityState === 'visible') checkEarly() }
+    checkEarly()
+    const t = setInterval(onVisible, 60_000)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible) }
+  }, [timeUp, checkEarly])
   const mm = String(Math.floor(remainingMs / 60000)).padStart(2, '0')
   const ss = String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, '0')
 
@@ -359,6 +376,9 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
   const handleSubmit = useCallback(async () => {
     const msg = validateAnswerPdf(file)
     if (msg) { setError(msg); return }
+    // Asked again at each step: the timer may end while the upload is running.
+    const isEarly = () => Date.now() < endTs
+    if (isEarly() && !window.confirm('The timer is still running. Submit your answer sheet now? You cannot change it after this.')) return
     setBusy(true); setError('')
     try {
       // 1. ask server for a presigned PUT url for the single PDF
@@ -366,6 +386,7 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
         method: 'POST',
         body: JSON.stringify({
           contentId: attempt.contentId,
+          early: isEarly(),
           files: [{ name: file.name, contentType: PDF_MIME, size: file.size }],
         }),
       })
@@ -379,16 +400,18 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
         body: JSON.stringify({
           contentId: attempt.contentId,
           startedAt: attempt.startedAt,
+          early: isEarly(),
           files: [{ key: u.key, name: u.name, size: u.size, contentType: u.contentType || PDF_MIME }],
         }),
       })
       onSubmitted()
     } catch (e) {
       setError(e.message || 'Submission failed')
+      if (isEarly()) checkEarly()   // the exception may have just been switched off
     } finally {
       setBusy(false)
     }
-  }, [file, attempt, onSubmitted])
+  }, [file, attempt, endTs, onSubmitted, checkEarly])
 
   // Instruction screen (before Agree)
   if (!agreed) {
@@ -405,7 +428,9 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
             <li>Total marks: <strong>{attempt.totalMarks}</strong></li>
             <li>The timer starts as soon as you press <strong>I Agree</strong>.</li>
             <li>The <strong>question paper opens on screen</strong> as soon as the timer starts — read it there and write your answers on paper.</li>
-            <li>The <strong>upload option unlocks only after the timer ends</strong>.</li>
+            {earlyAllowed
+              ? <li>You can <strong>upload and submit at any time</strong> — you do not need to wait for the timer to end.</li>
+              : <li>The <strong>upload option unlocks only after the timer ends</strong>.</li>}
             <li>Upload <strong>exactly one PDF file</strong> (max 25 MB) as your answer sheet. Photos and other formats are not accepted — scan all your pages into a single PDF.</li>
           </ul>
         </div>
@@ -430,7 +455,9 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
           {timeUp ? 'Time up!' : <>{mm}<span className="text-2xl">:</span>{ss}</>}
         </div>
         <p className="text-xs text-gray-400 mt-2">
-          {timeUp ? 'You can now upload your answer sheet.' : 'Upload unlocks when the timer reaches 00:00.'}
+          {timeUp ? 'You can now upload your answer sheet.'
+            : earlyAllowed ? 'Finished early? You can submit now, without waiting for the timer.'
+            : 'Upload unlocks when the timer reaches 00:00.'}
         </p>
 
         <button onClick={viewPaper} disabled={paperLoading}
@@ -443,7 +470,7 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
         {paperError && <p className="text-xs text-red-500 mt-2">{paperError}</p>}
       </div>
 
-      <fieldset disabled={!timeUp} className={timeUp ? '' : 'opacity-50 pointer-events-none'}>
+      <fieldset disabled={!canSubmit} className={canSubmit ? '' : 'opacity-50 pointer-events-none'}>
         <label className="block text-xs font-semibold text-gray-600 mb-1.5">Answer sheet (one PDF, max 25 MB)</label>
         <input type="file" accept="application/pdf,.pdf" onChange={onPickFile}
           className="w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold file:text-sm" />
@@ -463,7 +490,7 @@ function AttemptView({ attempt, onCancel, onSubmitted }) {
           className="px-4 py-3 rounded-xl border border-gray-200 text-gray-600 font-semibold text-sm hover:bg-gray-50 disabled:opacity-50">
           Cancel
         </button>
-        <button onClick={handleSubmit} disabled={!timeUp || busy || !file}
+        <button onClick={handleSubmit} disabled={!canSubmit || busy || !file}
           className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 disabled:bg-gray-200 disabled:text-gray-400">
           {busy ? 'Uploading…' : 'Submit Answer Sheet'}
         </button>
