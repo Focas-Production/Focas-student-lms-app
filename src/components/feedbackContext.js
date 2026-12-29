@@ -8,6 +8,7 @@ const fallbackToast = {
   success: (t, m) => console.info('[toast]', t, m || ''),
   error:   (t, m) => console.error('[toast]', t, m || ''),
   info:    (t, m) => console.info('[toast]', t, m || ''),
+  dismiss: () => {},
 }
 
 export function useToast() {

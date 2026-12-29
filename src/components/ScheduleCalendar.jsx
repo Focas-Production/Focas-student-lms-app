@@ -3,6 +3,7 @@ import { apiFetch } from '../api'
 import { groupRoomSlots } from '../utils/roomSlots'
 import { isHallSession, sessionTypeLabel } from '../utils/sessionTypes'
 import { plannedNames } from '../utils/plannedItems'
+import LevelMismatchNote from './LevelMismatchNote'
 
 // Month / week / day calendar of live-class slots, shared by the student and the
 // mentor portals. Only the feed and the buttons differ, so both are props:
@@ -233,6 +234,8 @@ function ClassDetailModal({ cls, now, actions, onClose }) {
           {plannedNames(cls).length > 0 && (
             <p className="text-sm text-indigo-600">＋ Also: {plannedNames(cls, { withDone: true }).join(', ')}</p>
           )}
+          {/* Mentor feed only — the student feed never carries levelMismatch. */}
+          {!cls.isGroup && <LevelMismatchNote mismatch={cls.levelMismatch} />}
           {cls.description && <p className="text-sm text-gray-500 whitespace-pre-line">{cls.description}</p>}
           {/* A room slot: the tracks running in it, each with its own status */}
           {cls.isGroup && (
@@ -248,6 +251,7 @@ function ClassDetailModal({ cls, now, actions, onClose }) {
                           .filter(Boolean).join(' · ')}
                         {plannedNames(t).length > 0 && ` ＋ ${plannedNames(t).join(', ')}`}
                       </p>
+                      <LevelMismatchNote mismatch={t.levelMismatch} className="mt-1" />
                     </div>
                     <StatusBadge status={t.status} />
                   </div>

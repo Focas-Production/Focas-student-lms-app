@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client'
 import ClashCard from './ClashCard.jsx'
 
 // In-app replacement for the browser's "localhost says…" confirm when a booking
-// puts someone in two places at once (server code PERSON_CLASH). A card slides
-// in at the top-right, lists the clashes person by person, and waits for
+// puts someone in two places at once (server code PERSON_CLASH). A pop-up
+// lists the people it is about and waits for
 // "Save anyway" or "Don't save". Esc = don't save.
 //
 // Called from plain code (saveWithClashCheck), not from a component, so the

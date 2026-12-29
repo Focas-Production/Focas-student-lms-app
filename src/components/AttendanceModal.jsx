@@ -1,4 +1,5 @@
 import { useState, Fragment } from 'react'
+import { levelName } from '../utils/levelMatch'
 
 const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '—')
 const fmtExact = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '—')
@@ -123,7 +124,9 @@ function exportCsv(title, roster, classInfo, items) {
 // roster: null = loading; [] = empty; else array of participant summaries with sessions[].
 // After a class ends the server attaches p.record (present / chapterCompleted verdicts);
 // pass onToggleRecord(userId, patch) to let the viewer override them.
-export default function AttendanceModal({ title, roster, classInfo, meta, onToggleRecord, onClose, accent = 'teal' }) {
+export default function AttendanceModal({ title, roster, classInfo, meta, levelMismatch, onToggleRecord, onClose, accent = 'teal' }) {
+  // userId → level, for students at the wrong level for what this class teaches.
+  const wrongLevels = new Map((levelMismatch?.students || []).map((s) => [String(s.id), s.level]))
   const [expanded, setExpanded] = useState(null)
   const [saving, setSaving] = useState(null)   // `${userId}:${field}` while a toggle is in flight
   const badgeHost = accent === 'blue' ? 'bg-blue-100 text-blue-700' : 'bg-teal-100 text-teal-700'
@@ -193,7 +196,7 @@ export default function AttendanceModal({ title, roster, classInfo, meta, onTogg
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className={`bg-white rounded-2xl shadow-xl w-full ${shownItems.length > 1 ? 'max-w-4xl' : hasRecords ? 'max-w-3xl' : 'max-w-2xl'} max-h-[85vh] flex flex-col`} onClick={e => e.stopPropagation()}>
+      <div className={`bg-white rounded-2xl shadow-xl w-full ${shownItems.length > 1 ? 'max-w-4xl' : hasRecords ? 'max-w-3xl' : 'max-w-2xl'} max-h-[90dvh] flex flex-col`} onClick={e => e.stopPropagation()}>
         <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-bold text-gray-900">Attendance</p>
@@ -213,7 +216,7 @@ export default function AttendanceModal({ title, roster, classInfo, meta, onTogg
           </div>
         </div>
 
-        <div className="p-5 overflow-y-auto">
+        <div className="p-3 sm:p-5 overflow-auto">
           {roster === null ? (
             <p className="text-sm text-gray-400 text-center py-6">Loading…</p>
           ) : !roster.length ? (
@@ -225,12 +228,12 @@ export default function AttendanceModal({ title, roster, classInfo, meta, onTogg
                 <thead className="text-gray-400 text-xs uppercase">
                   <tr>
                     <th className="text-left pb-2 font-semibold">Name</th>
-                    <th className="text-center pb-2 font-semibold">Joins</th>
-                    <th className="text-left pb-2 font-semibold">First join</th>
-                    <th className="text-left pb-2 font-semibold">Last leave</th>
-                    <th className="text-right pb-2 font-semibold">Total</th>
-                    {hasRecords && <th className="text-center pb-2 font-semibold">%</th>}
-                    {hasRecords && <th className="text-center pb-2 font-semibold">Present</th>}
+                    <th className="hidden sm:table-cell text-center pb-2 font-semibold">Joins</th>
+                    <th className="hidden sm:table-cell text-left pb-2 font-semibold">First join</th>
+                    <th className="hidden sm:table-cell text-left pb-2 font-semibold">Last leave</th>
+                    <th className="text-right pb-2 px-1.5 font-semibold">Total</th>
+                    {hasRecords && <th className="hidden sm:table-cell text-center pb-2 font-semibold">%</th>}
+                    {hasRecords && <th className="text-center pb-2 px-1.5 font-semibold">Present</th>}
                     {shownItems.map((it) => (
                       <th key={it.i} className="text-center pb-2 font-semibold max-w-[110px] truncate normal-case"
                         title={it.unitName ? `${it.chapterName} · ${it.unitName}` : it.chapterName}>
@@ -244,19 +247,25 @@ export default function AttendanceModal({ title, roster, classInfo, meta, onTogg
                     const open = expanded === idx
                     return (
                       <Fragment key={idx}>
-                        <tr className="cursor-pointer hover:bg-gray-50" onClick={() => setExpanded(open ? null : idx)}>
+                        <tr className={`cursor-pointer ${wrongLevels.has(String(p.userId)) ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-gray-50'}`} onClick={() => setExpanded(open ? null : idx)}>
                           <td className="py-2.5">
                             <span className="text-gray-400 mr-1">{open ? '▾' : '▸'}</span>
-                            <span className="text-gray-900">{p.name || 'Unknown'}</span>
+                            <span className="text-gray-900 [overflow-wrap:anywhere]">{p.name || 'Unknown'}</span>
+                            {wrongLevels.has(String(p.userId)) && (
+                              <span className="ml-1.5 inline-block whitespace-nowrap text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200"
+                                title={`Not ${levelName(levelMismatch.level)}`}>
+                                {levelName(wrongLevels.get(String(p.userId)))} student
+                              </span>
+                            )}
                             {p.role === 'host' && <span className={`ml-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${badgeHost}`}>Host</span>}
                             {p.live && <span className="ml-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700 uppercase">In class</span>}
                           </td>
-                          <td className="py-2.5 text-center text-gray-700">{p.sessionCount}</td>
-                          <td className="py-2.5 text-gray-500">{fmtTime(p.firstJoin)}</td>
-                          <td className="py-2.5 text-gray-500">{p.live ? '—' : fmtTime(p.lastLeave)}</td>
-                          <td className="py-2.5 text-right text-gray-900 font-medium">{fmtDur(p.totalMs)}</td>
+                          <td className="hidden sm:table-cell py-2.5 text-center text-gray-700">{p.sessionCount}</td>
+                          <td className="hidden sm:table-cell py-2.5 text-gray-500">{fmtTime(p.firstJoin)}</td>
+                          <td className="hidden sm:table-cell py-2.5 text-gray-500">{p.live ? '—' : fmtTime(p.lastLeave)}</td>
+                          <td className="py-2.5 px-1.5 text-right text-gray-900 font-medium whitespace-nowrap">{fmtDur(p.totalMs)}</td>
                           {hasRecords && (
-                            <td className="py-2.5 text-center text-gray-500">
+                            <td className="hidden sm:table-cell py-2.5 text-center text-gray-500">
                               {p.record ? `${p.record.percent}%` : '—'}
                             </td>
                           )}

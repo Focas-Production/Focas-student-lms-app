@@ -38,7 +38,8 @@ export async function apiFetch(path, options = {}) {
 }
 
 // Booking saves can come back with code PERSON_CLASH: someone (the host or a
-// listed student) is already booked elsewhere at that time. That is a warning,
+// listed student) is already booked elsewhere at that time, or a student's level
+// isn't the one the class teaches (clash kind 'level'). That is a warning,
 // not a refusal — show it and, if the scheduler still wants it, re-send with
 // allowClash. `send(extra)` must merge `extra` into its JSON body.
 // `context` (optional) names the booking on the card, e.g. "Fri · Room 3 Track 5".
@@ -49,7 +50,7 @@ export async function saveWithClashCheck(send, context = '') {
     if (err.data?.code !== 'PERSON_CLASH') throw err
     const ok = await askClashConfirm({ clashes: err.data.clashes, message: err.message, context })
     if (!ok) {
-      const e = new Error('Not saved — change the time or the people, or save anyway.')
+      const e = new Error('Not saved')
       e.cancelled = true
       throw e
     }

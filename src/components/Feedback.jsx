@@ -39,7 +39,7 @@ function Toast({ toast, onDismiss }) {
           <ToneIcon kind={toast.kind} />
         </span>
         <div className="min-w-0 pt-0.5">
-          <p className="text-sm font-semibold text-gray-900 leading-snug">{toast.title}</p>
+          <p className="text-sm font-semibold text-gray-900 leading-snug [overflow-wrap:anywhere]">{toast.title}</p>
           {toast.message && <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{toast.message}</p>}
         </div>
       </div>
@@ -128,7 +128,9 @@ export function FeedbackProvider({ children }) {
     success: (title, message) => push('success', title, message),
     error:   (title, message) => push('error', title, message),
     info:    (title, message) => push('info', title, message),
-  }), [push])
+    // Take one down early — pass the id the call above returned.
+    dismiss,
+  }), [push, dismiss])
 
   // One dialog at a time: a second ask while one is open answers the first "no".
   const confirm = useCallback((opts) => new Promise((resolve) => {

@@ -5,6 +5,8 @@ import { groupRoomSlots, slotPrimaryClass, trackLabelOf } from '../../utils/room
 import AttendanceModal from '../../components/AttendanceModal'
 import ScheduleCalendar from '../../components/ScheduleCalendar'
 import DateField from '../../components/DateField'
+import LevelMismatchNote from '../../components/LevelMismatchNote'
+import { wrongLevel, levelName, mismatchText } from '../../utils/levelMatch'
 import { isHallSession, sessionTypeLabel } from '../../utils/sessionTypes'
 import { useLiveSession } from '../../components/LiveSessionProvider'
 import { useToast, useConfirm } from '../../components/feedbackContext'
@@ -372,6 +374,7 @@ function ClassMeta({ c }) {
           ✓ also finished: {c.extraItems.map((x) => x.unit?.name || x.chapter?.name).filter(Boolean).join(', ')}
         </p>
       )}
+      <LevelMismatchNote mismatch={c.levelMismatch} className="mt-1" />
     </>
   )
 }
@@ -476,7 +479,11 @@ const emptyCurr = () => ({
   subjectId: '', chapterId: '', unitId: '', title: '', titleTouched: false, students: [],
 })
 
+// The subject picker reads by level, like the admin scheduler's.
+const LEVEL_ORDER = ['Foundation', 'Intermediate', 'Final']
+
 function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
+  const toast = useToast()
   const [hosts, setHosts] = useState([])
   const [rooms, setRooms] = useState(null)   // raw topology — track labels + the "both tracks" option
   const [sessionTypes, setSessionTypes] = useState([])  // FOCAS Hall session types, from topology
@@ -534,6 +541,26 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
   // FOCAS Hall: a session type instead of a chapter, recording optional.
   const hallMode = selRoom?.kind === 'hall'
 
+  const subjectOf = (id) => (syllabus || []).find((s) => String(s._id) === String(id)) || null
+  // Picked students whose level isn't the one the picked subject belongs to. A
+  // warning only: shown as a toast the moment it happens, red chips while it
+  // lasts, and the server asks once more on save. Hall sessions have no level.
+  const wrongIn = (students, subject) => (hallMode ? [] : students)
+    .map((s) => ({ name: s.name, level: wrongLevel(s, subject) })).filter((s) => s.level)
+  // One such toast at a time, gone as soon as the mentor changes what it was
+  // about, saves or closes — a stack of them would cover the form.
+  const levelToast = useRef(null)
+  const clearLevelToast = useCallback(() => {
+    if (levelToast.current) toast.dismiss(levelToast.current)
+    levelToast.current = null
+  }, [toast])
+  useEffect(() => clearLevelToast, [clearLevelToast])
+  const warnLevel = (students, subject) => {
+    clearLevelToast()
+    const wrong = wrongIn(students, subject)
+    if (wrong.length) levelToast.current = toast.error(mismatchText(wrong, subject.level))
+  }
+
   // Subject/chapter/unit picks flow into that track's title until the mentor types one.
   const pickCurr = (which, patch) => {
     setForm((f) => {
@@ -551,17 +578,21 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
     setForm((f) => ({ ...f, [which]: { ...f[which], title, titleTouched: true } }))
 
   const addStudent = (which, s) => {
+    const picked = { id: s.id, name: s.name || s.phoneNumber, caLevel: s.caLevel, caSubjects: s.caSubjects }
     setForm((f) => ({
       ...f,
-      [which]: { ...f[which], students: [...f[which].students, { id: s.id, name: s.name || s.phoneNumber }] },
+      [which]: { ...f[which], students: [...f[which].students, picked] },
     }))
+    warnLevel([picked], subjectOf(form[which].subjectId))
     setStuQ((v) => ({ ...v, [which]: '' }))
   }
-  const removeStudent = (which, id) =>
+  const removeStudent = (which, id) => {
+    clearLevelToast()
     setForm((f) => ({
       ...f,
       [which]: { ...f[which], students: f[which].students.filter((x) => String(x.id) !== String(id)) },
     }))
+  }
 
   // Plain render helper (not a nested component — that would remount and drop
   // input focus on every keystroke): one track's subject/chapter/unit + title.
@@ -569,6 +600,12 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
     const cur = form[which]
     const subject = (syllabus || []).find((s) => String(s._id) === cur.subjectId)
     const chapter = (subject?.chapters || []).find((c) => String(c._id) === cur.chapterId)
+    const levels = [...LEVEL_ORDER, null]
+      .map((level) => ({
+        level,
+        list: (syllabus || []).filter((s) => (level ? s.level === level : !LEVEL_ORDER.includes(s.level))),
+      }))
+      .filter((g) => g.list.length)
     return (
       <>
         {!hallMode && (<>
@@ -576,9 +613,16 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
           <div>
             <label className={label}>Subject</label>
             <select className={field} value={cur.subjectId} required
-              onChange={(e) => pickCurr(which, { subjectId: e.target.value, chapterId: '', unitId: '' })}>
+              onChange={(e) => {
+                pickCurr(which, { subjectId: e.target.value, chapterId: '', unitId: '' })
+                warnLevel(cur.students, subjectOf(e.target.value))
+              }}>
               <option value="">Pick a subject…</option>
-              {(syllabus || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+              {levels.map((g) => (
+                <optgroup key={g.level || 'other'} label={g.level || 'Other'}>
+                  {g.list.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                </optgroup>
+              ))}
             </select>
           </div>
           <div>
@@ -619,18 +663,23 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
           return (
             <div>
               <label className={label}>
-                Students <span className="normal-case font-normal">(optional — leave empty to keep it open to all; only listed students count as allotted)</span>
+                Students <span className="normal-case font-normal">(leave empty = open to all)</span>
               </label>
               {cur.students.length > 0 && (
-                <div className="flex flex-wrap gap-1 mb-1.5">
-                  {cur.students.map((s) => (
-                    <span key={String(s.id)}
-                      className="inline-flex items-center gap-1 text-[11px] bg-teal-100 text-teal-800 px-2 py-0.5 rounded-md">
-                      {s.name}
-                      <button type="button" onClick={() => removeStudent(which, s.id)}
-                        className="text-teal-500 hover:text-teal-900 font-bold leading-none">×</button>
-                    </span>
-                  ))}
+                <div className="flex flex-wrap gap-1 mb-1.5 max-h-32 overflow-y-auto">
+                  {cur.students.map((s) => {
+                    const lvl = hallMode ? null : wrongLevel(s, subject)
+                    return (
+                      <span key={String(s.id)} title={lvl ? `Not ${levelName(subject.level)}` : undefined}
+                        className={`inline-flex items-center gap-1 max-w-full text-[11px] px-2 py-0.5 rounded-md border ${
+                          lvl ? 'bg-red-100 text-red-800 border-red-300' : 'bg-teal-100 text-teal-800 border-transparent'}`}>
+                        <span className="truncate">{s.name}</span>
+                        {lvl && <b className="text-red-600 whitespace-nowrap">· {levelName(lvl)}</b>}
+                        <button type="button" onClick={() => removeStudent(which, s.id)}
+                          className={`font-bold leading-none ${lvl ? 'text-red-400 hover:text-red-900' : 'text-teal-500 hover:text-teal-900'}`}>×</button>
+                      </span>
+                    )
+                  })}
                 </div>
               )}
               <input className={field} value={stuQ[which]}
@@ -642,6 +691,12 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
                     <button type="button" key={String(s.id)} onClick={() => addStudent(which, s)}
                       className="w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-teal-50">
                       {s.name || 'Unnamed'} <span className="text-xs text-gray-400">{s.phoneNumber}</span>
+                      {s.caLevel && (
+                        <span className={`ml-2 text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                          !hallMode && wrongLevel(s, subject) ? 'bg-red-100 text-red-700' : 'bg-indigo-50 text-indigo-500'}`}>
+                          {levelName(s.caLevel)}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -651,7 +706,7 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
               )}
               {cur.students.length > 0 && (
                 <p className="text-[11px] text-amber-600 mt-1">
-                  Only these {cur.students.length} student{cur.students.length > 1 ? 's' : ''} will see and join this class.
+                  {cur.students.length > 1 ? `Only these ${cur.students.length} students can join` : 'Only this student can join'}
                 </p>
               )}
             </div>
@@ -699,6 +754,7 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
       }),
     }))
 
+    clearLevelToast()
     setSaving(true)
     try {
       if (!bothMode) {
@@ -758,7 +814,7 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
             <div>
               <label className={label}>Room · Track</label>
               <select className={field} value={form.trackSel} required
-                onChange={(e) => setForm((f) => ({ ...f, trackSel: e.target.value }))}>
+                onChange={(e) => { clearLevelToast(); setForm((f) => ({ ...f, trackSel: e.target.value })) }}>
                 {rooms === null && <option value="">Loading…</option>}
                 {trackOptions.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
               </select>
@@ -797,16 +853,15 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
                 {currFields('second')}
               </div>
               <p className="text-[11px] text-gray-400 leading-relaxed">
-                Both tracks run in the same slot with the same mentor — start once, then
-                switch tracks inside the room.
+                Same time, same mentor. Start once, then switch tracks in the room.
               </p>
             </>
           ) : (
             currFields('first')
           )}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="col-span-2 sm:col-span-1">
               <label className={label}>Date</label>
               {/* DD/MM/YYYY — a native date input shows the browser's locale order instead */}
               <DateField className={field} value={form.date} required
@@ -834,7 +889,7 @@ function ScheduleClassModal({ syllabus, onClose, onCreated, onBooked }) {
           <p className="text-[11px] text-gray-400 leading-relaxed">
             {hallMode
               ? 'Attendance is tracked as usual. Hall sessions don\'t touch chapter progress, and students aren\'t asked for class feedback afterwards.'
-              : 'Attendance and chapter completion are tracked for this class just like an admin-scheduled one — students who attend enough get the chapter/unit marked automatically when you end it.'}
+              : 'Attendance and chapter progress are marked when you end the class.'}
           </p>
         </div>
 
@@ -1166,7 +1221,7 @@ export default function MentorLiveClassesPage() {
     setAttendance({ id: cls._id, title: cls.title, roster: null, class: null, meta: null })
     try {
       const d = await apiFetch(`/api/live-classes/manage/${cls._id}/attendance`)
-      setAttendance({ id: cls._id, title: cls.title, roster: d.roster || [], class: d.class || null, meta: d.attendance || null })
+      setAttendance({ id: cls._id, title: cls.title, roster: d.roster || [], class: d.class || null, meta: d.attendance || null, levelMismatch: d.levelMismatch || null })
     } catch {
       setAttendance({ id: cls._id, title: cls.title, roster: [], class: null, meta: null })
     }
@@ -1419,7 +1474,7 @@ export default function MentorLiveClassesPage() {
       {/* Attendance modal */}
       {attendance && (
         <AttendanceModal title={attendance.title} roster={attendance.roster} classInfo={attendance.class}
-          meta={attendance.meta} onToggleRecord={updateAttendanceRecord} onClose={() => setAttendance(null)} />
+          meta={attendance.meta} levelMismatch={attendance.levelMismatch} onToggleRecord={updateAttendanceRecord} onClose={() => setAttendance(null)} />
       )}
 
     </div>
